@@ -1,0 +1,909 @@
+{
+  "datasets": [
+    {
+      "name": "kpi",
+      "displayName": "Backtest KPIs",
+      "queryLines": [
+        "WITH e AS (SELECT * FROM workspace.market_data.xauusd_ma2050_equity),\n",
+        "t AS (SELECT * FROM workspace.market_data.xauusd_ma2050_trades),\n",
+        "k AS (\n",
+        "  SELECT (SELECT strategy_equity FROM e ORDER BY ts ASC LIMIT 1) AS start_eq,\n",
+        "         (SELECT strategy_equity FROM e ORDER BY ts DESC LIMIT 1) AS end_eq,\n",
+        "         (SELECT bh_equity FROM e ORDER BY ts DESC LIMIT 1) AS end_bh,\n",
+        "         (SELECT MIN(drawdown_pct) FROM e) / 100.0 AS max_drawdown,\n",
+        "         (SELECT (UNIX_TIMESTAMP(MAX(ts)) - UNIX_TIMESTAMP(MIN(ts))) / (365.25 * 86400.0) FROM e) AS years\n",
+        "),\n",
+        "j AS (\n",
+        "  SELECT COUNT(*) AS trades,\n",
+        "         AVG(CASE WHEN ret_net_pct > 0 THEN 1.0 ELSE 0.0 END) AS win_rate,\n",
+        "         SUM(CASE WHEN ret_net_pct > 0 THEN ret_net_pct ELSE 0.0 END)\n",
+        "           / NULLIF(-SUM(CASE WHEN ret_net_pct < 0 THEN ret_net_pct ELSE 0.0 END), 0) AS profit_factor,\n",
+        "         SUM(pnl_d) AS net_pnl\n",
+        "  FROM t\n",
+        ")\n",
+        "SELECT k.end_eq / k.start_eq - 1.0 AS total_return,\n",
+        "       POWER(k.end_eq / k.start_eq, 1.0 / k.years) - 1.0 AS cagr,\n",
+        "       k.max_drawdown,\n",
+        "       k.end_bh / k.start_eq - 1.0 AS bh_return,\n",
+        "       j.trades,\n",
+        "       j.win_rate,\n",
+        "       j.profit_factor,\n",
+        "       j.net_pnl\n",
+        "FROM k, j"
+      ]
+    },
+    {
+      "name": "equity",
+      "displayName": "Equity curves",
+      "queryLines": [
+        "SELECT ts, 'MA 20/50 strategy' AS series, strategy_equity AS equity\n",
+        "FROM workspace.market_data.xauusd_ma2050_equity\n",
+        "UNION ALL\n",
+        "SELECT ts, 'Buy & hold' AS series, bh_equity AS equity\n",
+        "FROM workspace.market_data.xauusd_ma2050_equity"
+      ]
+    },
+    {
+      "name": "dd",
+      "displayName": "Drawdown",
+      "queryLines": [
+        "SELECT ts, drawdown_pct\n",
+        "FROM workspace.market_data.xauusd_ma2050_equity"
+      ]
+    },
+    {
+      "name": "monthly",
+      "displayName": "Monthly returns",
+      "queryLines": [
+        "WITH m AS (\n",
+        "  SELECT DATE_TRUNC('MONTH', ts) AS month,\n",
+        "         ROW_NUMBER() OVER (PARTITION BY DATE_TRUNC('MONTH', ts) ORDER BY ts DESC) AS rn,\n",
+        "         strategy_equity\n",
+        "  FROM workspace.market_data.xauusd_ma2050_equity\n",
+        "),\n",
+        "mm AS (SELECT month, strategy_equity AS month_end_equity FROM m WHERE rn = 1),\n",
+        "r AS (SELECT month, 100.0 * (month_end_equity / LAG(month_end_equity) OVER (ORDER BY month) - 1.0) AS ret_pct FROM mm)\n",
+        "SELECT month, ret_pct,\n",
+        "       CASE WHEN ret_pct >= 0 THEN 'positive' ELSE 'negative' END AS outcome\n",
+        "FROM r\n",
+        "WHERE ret_pct IS NOT NULL\n",
+        "ORDER BY month"
+      ]
+    },
+    {
+      "name": "trades",
+      "displayName": "Trades",
+      "queryLines": [
+        "SELECT entry_time, exit_time, bars_held, entry_px, exit_px, ret_net_pct, pnl_d, exit_reason, rsi_entry,\n",
+        "       CASE WHEN ret_net_pct >= 0 THEN 'positive' ELSE 'negative' END AS outcome\n",
+        "FROM workspace.market_data.xauusd_ma2050_trades\n",
+        "ORDER BY entry_time"
+      ]
+    },
+    {
+      "name": "price",
+      "displayName": "Price and MAs",
+      "queryLines": [
+        "SELECT hour_start AS ts, 'close' AS series, close AS px\n",
+        "FROM workspace.market_data.xauusd_h1_gold\n",
+        "UNION ALL\n",
+        "SELECT hour_start, 'SMA 20' AS series, sma_20 AS px\n",
+        "FROM workspace.market_data.xauusd_h1_gold\n",
+        "UNION ALL\n",
+        "SELECT hour_start, 'SMA 50' AS series, sma_50 AS px\n",
+        "FROM workspace.market_data.xauusd_h1_gold"
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "name": "backtest_overview",
+      "displayName": "Backtest Overview",
+      "layout": [
+        {
+          "widget": {
+            "name": "counter_total_return",
+            "queries": [
+              {
+                "name": "main",
+                "query": {
+                  "datasetName": "kpi",
+                  "fields": [
+                    {
+                      "name": "total_return",
+                      "expression": "`total_return`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "frame": {
+                "title": "Total Return (net)",
+                "showTitle": true
+              },
+              "encodings": {
+                "value": {
+                  "fieldName": "total_return",
+                  "displayName": "Total Return",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 2,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "counter_cagr",
+            "queries": [
+              {
+                "name": "main",
+                "query": {
+                  "datasetName": "kpi",
+                  "fields": [
+                    {
+                      "name": "cagr",
+                      "expression": "`cagr`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "frame": {
+                "title": "CAGR",
+                "showTitle": true
+              },
+              "encodings": {
+                "value": {
+                  "fieldName": "cagr",
+                  "displayName": "CAGR",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main"
+              }
+            }
+          },
+          "position": {
+            "x": 2,
+            "y": 0,
+            "width": 2,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "counter_max_drawdown",
+            "queries": [
+              {
+                "name": "main",
+                "query": {
+                  "datasetName": "kpi",
+                  "fields": [
+                    {
+                      "name": "max_drawdown",
+                      "expression": "`max_drawdown`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "frame": {
+                "title": "Max Drawdown",
+                "showTitle": true
+              },
+              "encodings": {
+                "value": {
+                  "fieldName": "max_drawdown",
+                  "displayName": "Max Drawdown",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main"
+              }
+            }
+          },
+          "position": {
+            "x": 4,
+            "y": 0,
+            "width": 2,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "counter_win_rate",
+            "queries": [
+              {
+                "name": "main",
+                "query": {
+                  "datasetName": "kpi",
+                  "fields": [
+                    {
+                      "name": "win_rate",
+                      "expression": "`win_rate`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "frame": {
+                "title": "Win Rate",
+                "showTitle": true
+              },
+              "encodings": {
+                "value": {
+                  "fieldName": "win_rate",
+                  "displayName": "Win Rate",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 0,
+            "width": 2,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "counter_profit_factor",
+            "queries": [
+              {
+                "name": "main",
+                "query": {
+                  "datasetName": "kpi",
+                  "fields": [
+                    {
+                      "name": "profit_factor",
+                      "expression": "`profit_factor`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "frame": {
+                "title": "Profit Factor",
+                "showTitle": true
+              },
+              "encodings": {
+                "value": {
+                  "fieldName": "profit_factor",
+                  "displayName": "Profit Factor",
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main"
+              }
+            }
+          },
+          "position": {
+            "x": 8,
+            "y": 0,
+            "width": 2,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "counter_net_pnl",
+            "queries": [
+              {
+                "name": "main",
+                "query": {
+                  "datasetName": "kpi",
+                  "fields": [
+                    {
+                      "name": "net_pnl",
+                      "expression": "`net_pnl`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "frame": {
+                "title": "Net PnL (per 1 oz)",
+                "showTitle": true
+              },
+              "encodings": {
+                "value": {
+                  "fieldName": "net_pnl",
+                  "displayName": "Net PnL",
+                  "format": {
+                    "type": "number-currency",
+                    "currencyCode": "USD",
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 0
+                    }
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main"
+              }
+            }
+          },
+          "position": {
+            "x": 10,
+            "y": 0,
+            "width": 2,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "equity_curve",
+            "queries": [
+              {
+                "name": "main",
+                "query": {
+                  "datasetName": "equity",
+                  "fields": [
+                    {
+                      "name": "ts",
+                      "expression": "`ts`"
+                    },
+                    {
+                      "name": "series",
+                      "expression": "`series`"
+                    },
+                    {
+                      "name": "equity",
+                      "expression": "`equity`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "frame": {
+                "title": "Equity — MA 20/50 strategy vs buy & hold",
+                "showTitle": true
+              },
+              "encodings": {
+                "x": {
+                  "fieldName": "ts",
+                  "displayName": "Time",
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "fieldName": "equity",
+                  "displayName": "Equity",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "format": {
+                    "type": "number-currency",
+                    "currencyCode": "USD",
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 0
+                    }
+                  }
+                },
+                "color": {
+                  "fieldName": "series",
+                  "displayName": "Series",
+                  "scale": {
+                    "type": "categorical",
+                    "mappings": [
+                      {
+                        "value": "MA 20/50 strategy",
+                        "color": "#1f77b4"
+                      },
+                      {
+                        "value": "Buy & hold",
+                        "color": "#7f7f7f"
+                      }
+                    ]
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 8,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "drawdown",
+            "queries": [
+              {
+                "name": "main",
+                "query": {
+                  "datasetName": "dd",
+                  "fields": [
+                    {
+                      "name": "ts",
+                      "expression": "`ts`"
+                    },
+                    {
+                      "name": "drawdown_pct",
+                      "expression": "`drawdown_pct`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "frame": {
+                "title": "Drawdown %",
+                "showTitle": true
+              },
+              "encodings": {
+                "x": {
+                  "fieldName": "ts",
+                  "displayName": "Time",
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "fieldName": "drawdown_pct",
+                  "displayName": "Drawdown %",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "mark": {
+                "colors": [
+                  "#d62728"
+                ]
+              },
+              "data": {
+                "queryName": "main"
+              }
+            }
+          },
+          "position": {
+            "x": 8,
+            "y": 2,
+            "width": 4,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "trade_pnl",
+            "queries": [
+              {
+                "name": "main",
+                "query": {
+                  "datasetName": "trades",
+                  "fields": [
+                    {
+                      "name": "entry_time",
+                      "expression": "`entry_time`"
+                    },
+                    {
+                      "name": "ret_net_pct",
+                      "expression": "`ret_net_pct`"
+                    },
+                    {
+                      "name": "outcome",
+                      "expression": "`outcome`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "frame": {
+                "title": "PnL per trade (net %)",
+                "showTitle": true
+              },
+              "encodings": {
+                "x": {
+                  "fieldName": "entry_time",
+                  "displayName": "Entry time",
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "fieldName": "ret_net_pct",
+                  "displayName": "Net return %",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "color": {
+                  "fieldName": "outcome",
+                  "displayName": "Outcome",
+                  "scale": {
+                    "type": "categorical",
+                    "mappings": [
+                      {
+                        "value": "positive",
+                        "color": "#2ca02c"
+                      },
+                      {
+                        "value": "negative",
+                        "color": "#d62728"
+                      }
+                    ]
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 8,
+            "width": 4,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "monthly_returns",
+            "queries": [
+              {
+                "name": "main",
+                "query": {
+                  "datasetName": "monthly",
+                  "fields": [
+                    {
+                      "name": "month",
+                      "expression": "`month`"
+                    },
+                    {
+                      "name": "ret_pct",
+                      "expression": "`ret_pct`"
+                    },
+                    {
+                      "name": "outcome",
+                      "expression": "`outcome`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "frame": {
+                "title": "Monthly returns % (net)",
+                "showTitle": true
+              },
+              "encodings": {
+                "x": {
+                  "fieldName": "month",
+                  "displayName": "Month",
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "fieldName": "ret_pct",
+                  "displayName": "Return %",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "color": {
+                  "fieldName": "outcome",
+                  "displayName": "Outcome",
+                  "scale": {
+                    "type": "categorical",
+                    "mappings": [
+                      {
+                        "value": "positive",
+                        "color": "#2ca02c"
+                      },
+                      {
+                        "value": "negative",
+                        "color": "#d62728"
+                      }
+                    ]
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main"
+              }
+            }
+          },
+          "position": {
+            "x": 4,
+            "y": 8,
+            "width": 4,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "price_mas",
+            "queries": [
+              {
+                "name": "main",
+                "query": {
+                  "datasetName": "price",
+                  "fields": [
+                    {
+                      "name": "ts",
+                      "expression": "`ts`"
+                    },
+                    {
+                      "name": "series",
+                      "expression": "`series`"
+                    },
+                    {
+                      "name": "px",
+                      "expression": "`px`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "frame": {
+                "title": "XAUUSD h1 — close, SMA 20, SMA 50",
+                "showTitle": true
+              },
+              "encodings": {
+                "x": {
+                  "fieldName": "ts",
+                  "displayName": "Time",
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "fieldName": "px",
+                  "displayName": "Price",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "color": {
+                  "fieldName": "series",
+                  "displayName": "Series",
+                  "scale": {
+                    "type": "categorical",
+                    "mappings": [
+                      {
+                        "value": "close",
+                        "color": "#1f77b4"
+                      },
+                      {
+                        "value": "SMA 20",
+                        "color": "#ff7f0e"
+                      },
+                      {
+                        "value": "SMA 50",
+                        "color": "#2ca02c"
+                      }
+                    ]
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main"
+              }
+            }
+          },
+          "position": {
+            "x": 8,
+            "y": 8,
+            "width": 4,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "trade_log",
+            "queries": [
+              {
+                "name": "main",
+                "query": {
+                  "datasetName": "trades",
+                  "fields": [
+                    {
+                      "name": "entry_time",
+                      "expression": "`entry_time`"
+                    },
+                    {
+                      "name": "exit_time",
+                      "expression": "`exit_time`"
+                    },
+                    {
+                      "name": "bars_held",
+                      "expression": "`bars_held`"
+                    },
+                    {
+                      "name": "entry_px",
+                      "expression": "`entry_px`"
+                    },
+                    {
+                      "name": "exit_px",
+                      "expression": "`exit_px`"
+                    },
+                    {
+                      "name": "ret_net_pct",
+                      "expression": "`ret_net_pct`"
+                    },
+                    {
+                      "name": "pnl_d",
+                      "expression": "`pnl_d`"
+                    },
+                    {
+                      "name": "exit_reason",
+                      "expression": "`exit_reason`"
+                    },
+                    {
+                      "name": "rsi_entry",
+                      "expression": "`rsi_entry`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "table",
+              "frame": {
+                "title": "Trade log",
+                "showTitle": true
+              },
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "entry_time",
+                    "displayName": "Entry"
+                  },
+                  {
+                    "fieldName": "exit_time",
+                    "displayName": "Exit"
+                  },
+                  {
+                    "fieldName": "bars_held",
+                    "displayName": "Hours held"
+                  },
+                  {
+                    "fieldName": "entry_px",
+                    "displayName": "Entry price"
+                  },
+                  {
+                    "fieldName": "exit_px",
+                    "displayName": "Exit price"
+                  },
+                  {
+                    "fieldName": "ret_net_pct",
+                    "displayName": "Net %"
+                  },
+                  {
+                    "fieldName": "pnl_d",
+                    "displayName": "PnL $"
+                  },
+                  {
+                    "fieldName": "exit_reason",
+                    "displayName": "Exit reason"
+                  },
+                  {
+                    "fieldName": "rsi_entry",
+                    "displayName": "RSI at entry"
+                  }
+                ]
+              },
+              "displayRowNumbers": false,
+              "rowsPerPage": 25,
+              "data": {
+                "queryName": "main"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 14,
+            "width": 12,
+            "height": 8
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1"
+    }
+  ]
+}
